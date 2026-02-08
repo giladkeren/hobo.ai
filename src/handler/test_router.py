@@ -73,10 +73,16 @@ async def test_router_ask_question_route(
     # Mock the Agent class for generation
     mock_generation_agent = MockAgent("cool response")
 
-    # Setup agent mocks - cycle through agents in order: route, rephrase, generate
+    # Mock the Agent class for time range extraction
+    from handler.knowledge_base_answers import TimeRange
+
+    mock_time_range_agent = MockAgent(TimeRange())
+
+    # Setup agent mocks - cycle through agents in order: route, rephrase, time_range, generate
     agents = {
         "route": mock_route_agent,
         "rephrase": mock_rephrasing_agent,
+        "time_range": mock_time_range_agent,
         "generate": mock_generation_agent,
     }
     agent_counter = 0

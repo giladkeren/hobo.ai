@@ -8,6 +8,7 @@ This module provides enhanced search capabilities for the knowledge base by:
 """
 
 import logging
+from datetime import datetime
 from typing import List, Tuple
 from dataclasses import dataclass
 
@@ -36,6 +37,8 @@ async def vector_search(
     query_embedding: List[float],
     group_jids: List[str] | None = None,
     limit: int = 10,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> List[Tuple[KBTopic, float]]:
     """
     Perform vector similarity search on topic embeddings.
@@ -45,6 +48,8 @@ async def vector_search(
         query_embedding: Embedding vector for the search query
         group_jids: Optional list of group JIDs to filter by
         limit: Maximum number of results to return
+        since: Optional start date filter on topic start_time
+        until: Optional end date filter on topic start_time
 
     Returns:
         List of tuples containing (KBTopic, cosine_distance)
@@ -60,6 +65,10 @@ async def vector_search(
 
     if group_jids:
         q = q.where(cast(KBTopic.group_jid, String).in_(group_jids))
+    if since:
+        q = q.where(KBTopic.start_time >= since)
+    if until:
+        q = q.where(KBTopic.start_time <= until)
 
     result = await session.exec(q)
     return [(topic, distance) for topic, distance in result]
@@ -70,6 +79,8 @@ async def keyword_search(
     query: str,
     group_jids: List[str] | None = None,
     limit: int = 20,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> List[Tuple[Message, float]]:
     """
     Perform PostgreSQL full-text search on message content.
@@ -79,6 +90,8 @@ async def keyword_search(
         query: The search query string
         group_jids: Optional list of group JIDs to filter by
         limit: Maximum number of results to return
+        since: Optional start date filter on message timestamp
+        until: Optional end date filter on message timestamp
 
     Returns:
         List of tuples containing (Message, ts_rank score)
@@ -99,6 +112,12 @@ async def keyword_search(
     if group_jids:
         base_query += " AND m.group_jid = ANY(:group_jids)"
         params["group_jids"] = group_jids
+    if since:
+        base_query += " AND m.timestamp >= :since"
+        params["since"] = since
+    if until:
+        base_query += " AND m.timestamp <= :until"
+        params["until"] = until
 
     base_query += " ORDER BY rank DESC LIMIT :limit"
 
@@ -159,6 +178,8 @@ async def hybrid_search(
     group_jids: List[str] | None = None,
     vector_limit: int = 10,
     messages_per_topic: int = 5,
+    since: datetime | None = None,
+    until: datetime | None = None,
 ) -> List[SearchResult]:
     """
     Perform hybrid search combining vector similarity and keyword search.
@@ -175,17 +196,21 @@ async def hybrid_search(
         group_jids: Optional list of group JIDs to filter by
         vector_limit: Maximum number of topics from vector search
         messages_per_topic: Maximum messages to retrieve per topic
+        since: Optional start date filter
+        until: Optional end date filter
 
     Returns:
         List of SearchResult objects containing topics and their messages
     """
     # Step 1: Vector search for similar topics
     vector_results = await vector_search(
-        session, query_embedding, group_jids, vector_limit
+        session, query_embedding, group_jids, vector_limit, since, until
     )
 
     # Step 2: Keyword search for relevant messages
-    keyword_messages = await keyword_search(session, query, group_jids, limit=20)
+    keyword_messages = await keyword_search(
+        session, query, group_jids, limit=20, since=since, until=until
+    )
 
     # Step 3: Merge results
     # We want to prioritize vector results, but also include topics found via keywords
@@ -275,19 +300,24 @@ def format_search_results_for_prompt(
     for result in results:
         topic = result.topic
 
-        # Format topic header
-        topic_text = f"## {topic.subject}\n{topic.summary}"
+        # Format topic header with date for temporal context
+        date_str = topic.start_time.strftime("%Y-%m-%d") if topic.start_time else ""
+        topic_text = f"## {topic.subject} ({date_str})\n{topic.summary}"
 
         # Format associated messages if available
         if result.messages:
             message_texts = []
             for msg in result.messages:
                 if msg.text:
-                    sender = (
+                    sender_key = (
                         msg.sender_jid.split("@")[0] if msg.sender_jid else "Unknown"
                     )
-                    if opt_out_map:
-                        sender = opt_out_map.get(sender, f"@{sender}")
+                    if opt_out_map and sender_key in opt_out_map:
+                        sender = opt_out_map[sender_key]
+                    elif msg.sender and msg.sender.push_name:
+                        sender = msg.sender.push_name
+                    else:
+                        sender = f"@{sender_key}"
                     message_texts.append(f"- {sender}: {msg.text[:200]}...")
 
             if message_texts:

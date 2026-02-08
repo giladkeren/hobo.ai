@@ -175,3 +175,6 @@ cython_debug/
 
 # Ignore files directory
 data/
+
+# WhatsApp chat exports
+*.txt

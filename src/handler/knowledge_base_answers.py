@@ -1,6 +1,8 @@
 import logging
-from typing import List
+from datetime import datetime, timezone
+from typing import List, Optional
 
+from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.agent import AgentRunResult
 from sqlmodel import select, desc
@@ -22,6 +24,17 @@ from utils.voyage_embed_text import voyage_embed_text
 from .base_handler import BaseHandler
 from config import Settings
 from services.prompt_manager import prompt_manager
+
+
+class TimeRange(BaseModel):
+    since: Optional[datetime] = Field(
+        default=None,
+        description="Start date for the query time range (inclusive). None if no time constraint.",
+    )
+    until: Optional[datetime] = Field(
+        default=None,
+        description="End date for the query time range (inclusive). None if no time constraint.",
+    )
 
 
 # Creating an object
@@ -77,16 +90,27 @@ class KnowledgeBaseAnswers(BaseHandler):
                 )
                 group_jids.extend([g.group_jid for g in related_groups])
 
+        # Extract time range from query (if any)
+        time_range = await self.extract_time_range(message.text)
+        logger.info(
+            f"Extracted time range: since={time_range.since}, until={time_range.until}"
+        )
+
         # Use hybrid search to get topics with their source messages
         from search.hybrid_search import hybrid_search, format_search_results_for_prompt
+
+        # For time-bounded queries, fetch more topics since we want broader coverage
+        vector_limit = 30 if time_range.since else 10
 
         search_results = await hybrid_search(
             session=self.session,
             query=message.text,
             query_embedding=embedded_question,
             group_jids=group_jids,
-            vector_limit=10,
+            vector_limit=vector_limit,
             messages_per_topic=5,
+            since=time_range.since,
+            until=time_range.until,
         )
 
         # Format results for the generation agent
@@ -152,6 +176,29 @@ class KnowledgeBaseAnswers(BaseHandler):
         """
 
         return await agent.run(prompt_template)
+
+    async def extract_time_range(self, query: str) -> TimeRange:
+        """Extract a time range from the user's query using a fast LLM call."""
+        now = datetime.now(timezone.utc)
+        agent = Agent(
+            model="anthropic:claude-haiku-4-5-20251001",
+            system_prompt=(
+                f"Extract the time range from the user's query. "
+                f"Today is {now.strftime('%Y-%m-%d')}. "
+                f"Return since/until as ISO datetime strings. "
+                f"Examples: 'last week' → since=7 days ago, until=now. "
+                f"'last month' → since=30 days ago, until=now. "
+                f"'yesterday' → since=yesterday 00:00, until=now. "
+                f"If no time reference, return both as null."
+            ),
+            output_type=TimeRange,
+        )
+        try:
+            result = await agent.run(query)
+            return result.output
+        except Exception:
+            logger.warning("Failed to extract time range, proceeding without filter")
+            return TimeRange()
 
     @retry(
         wait=wait_random_exponential(min=1, max=30),

@@ -35,10 +35,10 @@ class IntentEnum(str, Enum):
 class Intent(BaseModel):
     intent: IntentEnum = Field(
         description="""The intent of the message.
-- summarize: Summarize TODAY's chat messages, or catch up on the chat messages FROM TODAY ONLY. This will trigger the summarization of the chat messages. This is only relevant for queries about TODDAY chat. A query across a broader timespan is classified as ask_question
-- ask_question: Ask a question or learn from the collective knowledge of the group. This will trigger the knowledge base to answer the question.
+- summarize: ONLY for summarizing TODAY's messages. The user must be asking about today specifically or just "summarize" with no time reference. If the user mentions any other time period (week, month, last X days, yesterday, etc.) this is NOT summarize - use ask_question instead.
+- ask_question: Any question about the group's history, or any request that spans beyond today (e.g. "last week", "last month", "last 3 weeks", "recently"). Also use for general knowledge questions. When in doubt between summarize and ask_question, choose ask_question.
 - about: Learn about me(bot) and my capabilities. This will trigger the about section.
-- other:  something else. This will trigger the default response."""
+- other: something else. This will trigger the default response."""
     )
 
 
@@ -73,7 +73,7 @@ class Router(BaseHandler):
 
     async def _route(self, message: str) -> IntentEnum:
         agent = Agent(
-            model="anthropic:claude-haiku-4-5-20251001",
+            model=self.settings.router_model_name,
             system_prompt=prompt_manager.render("intent.j2"),
             output_type=Intent,
         )

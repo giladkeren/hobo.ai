@@ -16,10 +16,10 @@ class WhatsAppClient(GoWaClient):
         if self._jid:
             return self._jid
 
-        info = await self.get_devices()
+        info = await self.list_devices()
         if not info.results:
             raise ValueError("No devices found")
-        device_jid = info.results[0].device
+        device_jid = info.results[0].jid
         if not device_jid:
             raise ValueError("No primary device JID found")
         self._jid = parse_jid(device_jid)

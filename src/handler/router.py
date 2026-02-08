@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Sequence
 from datetime import datetime, timedelta
 from enum import Enum
@@ -72,7 +73,7 @@ class Router(BaseHandler):
 
     async def _route(self, message: str) -> IntentEnum:
         agent = Agent(
-            model=self.settings.model_name,
+            model="anthropic:claude-haiku-4-5-20251001",
             system_prompt=prompt_manager.render("intent.j2"),
             output_type=Intent,
         )
@@ -115,16 +116,31 @@ class Router(BaseHandler):
             # in_reply_to=message.message_id,
         )
 
-    async def about(self, message):
-        await self.send_message(
-            message.chat_jid,
-            "I'm an open-source bot created for the GenAI Israel community - https://llm.org.il.\nI can help you catch up on the chat messages and answer questions based on the group's knowledge.\nPlease send me PRs and star me at https://github.com/ilanbenb/wa_llm ⭐️",
-            # in_reply_to=message.message_id,
+    async def about(self, message: Message):
+        is_hebrew = _is_hebrew(message.text or "")
+        text = (
+            "אני בוט קוד פתוח שנוצר עבור קהילת GenAI Israel - https://llm.org.il.\n"
+            "אני יכול לעזור לכם להתעדכן בהודעות הצ'אט ולענות על שאלות על בסיס הידע של הקבוצה.\n"
+            "שלחו לי PR ותנו כוכב ב- https://github.com/ilanbenb/wa_llm ⭐️"
+            if is_hebrew
+            else "I'm an open-source bot created for the GenAI Israel community - https://llm.org.il.\n"
+            "I can help you catch up on the chat messages and answer questions based on the group's knowledge.\n"
+            "Please send me PRs and star me at https://github.com/ilanbenb/wa_llm ⭐️"
         )
+        await self.send_message(message.chat_jid, text)
 
-    async def default_response(self, message):
-        await self.send_message(
-            message.chat_jid,
-            "I'm sorry, but I dont think this is something I can help with right now 😅.\n I can help catch up on the chat messages or answer questions based on the group's knowledge.",
-            # in_reply_to=message.message_id,
+    async def default_response(self, message: Message):
+        is_hebrew = _is_hebrew(message.text or "")
+        text = (
+            "סליחה, אני לא חושב שזה משהו שאני יכול לעזור בו כרגע 😅.\n"
+            "אני יכול לעזור להתעדכן בהודעות הצ'אט או לענות על שאלות על בסיס הידע של הקבוצה."
+            if is_hebrew
+            else "I'm sorry, but I don't think this is something I can help with right now 😅.\n"
+            "I can help catch up on the chat messages or answer questions based on the group's knowledge."
         )
+        await self.send_message(message.chat_jid, text)
+
+
+def _is_hebrew(text: str) -> bool:
+    """Check if text contains Hebrew characters."""
+    return bool(re.search(r"[\u0590-\u05FF]", text))
